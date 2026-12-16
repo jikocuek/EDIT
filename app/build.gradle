@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+  namespace 'id.zmotion'
+  compileSdk 34
+  defaultConfig { applicationId 'id.zmotion'; minSdk 24; targetSdk 34; versionCode 1; versionName '0.1' }
+}
