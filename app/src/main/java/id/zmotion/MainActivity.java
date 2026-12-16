@@ -25,6 +25,10 @@ public class MainActivity extends Activity {
   ProgressBar bar;
   final Set<String> seen = new HashSet<>();
   volatile int run;
+  final Studio.Project project = new Studio.Project();
+  FrameLayout pages;
+  View[] page = new View[3];
+  Button[] tabs = new Button[3];
 
   @Override public void onCreate(Bundle b) {
     super.onCreate(b);
@@ -74,7 +78,29 @@ public class MainActivity extends Activity {
     caption = text(root, "", 14, TEXT);
     results = column();
     root.addView(results);
-    setContentView(scroll);
+    pages = new FrameLayout(this);
+    page[0] = home();
+    page[1] = scroll;
+    page[2] = editor();
+    for (View v : page) pages.addView(v);
+    LinearLayout shell = column();
+    shell.setBackgroundColor(BG);
+    shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+    LinearLayout nav = new LinearLayout(this);
+    nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+    nav.setBackground(shape(PANEL, 28));
+    String[] labels = {"\u2302 Home", "\u2315 Cari", "\u2702 Edit"};
+    for (int i = 0; i < 3; i++) {
+      int n = i;
+      tabs[i] = button(labels[i], false);
+      tabs[i].setOnClickListener(v -> show(n));
+      nav.addView(tabs[i], new LinearLayout.LayoutParams(0, dp(48), 1));
+    }
+    LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+    np.setMargins(dp(16), dp(8), dp(16), dp(12));
+    shell.addView(nav, np);
+    setContentView(shell);
+    show(0);
     receive(getIntent());
   }
 
@@ -84,7 +110,116 @@ public class MainActivity extends Activity {
 
   void receive(Intent i) {
     String s = i.getStringExtra(Intent.EXTRA_TEXT);
-    if (s != null) { input.setText(s); check(s); }
+    if (s != null) { show(1); input.setText(s); check(s); }
+  }
+
+  void show(int n) {
+    for (int i = 0; i < 3; i++) {
+      page[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
+      tabs[i].setTextColor(i == n ? BG : DIM);
+      tabs[i].setBackground(shape(i == n ? LIME : PANEL, 22));
+    }
+  }
+
+  ScrollView screen(LinearLayout body) {
+    body.setPadding(dp(16), dp(20), dp(16), dp(16));
+    ScrollView v = new ScrollView(this);
+    v.addView(body);
+    return v;
+  }
+
+  View home() {
+    LinearLayout body = column();
+    text(body, "ZMOTION", 34, TEXT).setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC));
+    text(body, "Rekomendasi preset. Ketuk untuk mengedit.", 14, DIM);
+    LinearLayout row = null;
+    for (int i = 0; i < Studio.NAMES.length; i++) {
+      if (i % 2 == 0) { row = new LinearLayout(this); add(body, row); }
+      int n = i;
+      Studio.Preview v = new Studio.Preview(this, project, n);
+      v.setClipToOutline(true);
+      v.setBackground(shape(PANEL, 18));
+      v.setContentDescription(Studio.NAMES[n]);
+      v.setOnClickListener(x -> { project.preset = n; show(2); });
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(260), 1);
+      p.setMargins(dp(4), 0, dp(4), 0);
+      row.addView(v, p);
+    }
+    return screen(body);
+  }
+
+  View editor() {
+    LinearLayout body = column();
+    Studio.Preview v = new Studio.Preview(this, project, -1);
+    body.addView(v, new LinearLayout.LayoutParams(dp(225), dp(400)));
+    ((LinearLayout.LayoutParams) v.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+    Button pick = button("Pilih foto", false);
+    add(body, pick);
+    pick.setOnClickListener(x -> {
+      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+      i.addCategory(Intent.CATEGORY_OPENABLE);
+      i.setType("image/*");
+      startActivityForResult(i, 1);
+    });
+    EditText t = new EditText(this);
+    t.setText(project.text);
+    t.setSingleLine();
+    t.setTextColor(TEXT);
+    add(body, t);
+    t.addTextChangedListener(new android.text.TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+      public void onTextChanged(CharSequence s, int a, int b, int c) { project.text = s.toString(); }
+      public void afterTextChanged(android.text.Editable e) { }
+    });
+    LinearLayout chips = new LinearLayout(this);
+    for (int i = 0; i < Studio.NAMES.length; i++) {
+      int n = i;
+      Button b = button(Studio.NAMES[i], false);
+      b.setOnClickListener(x -> project.preset = n);
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
+      p.rightMargin = dp(8);
+      chips.addView(b, p);
+    }
+    HorizontalScrollView hs = new HorizontalScrollView(this);
+    hs.addView(chips);
+    add(body, hs);
+    Button save = button("Export MP4", true);
+    add(body, save);
+    TextView info = text(body, "", 14, DIM);
+    save.setOnClickListener(x -> {
+      if (project.photo == null) { info.setText("Pilih foto dulu."); return; }
+      save.setEnabled(false);
+      info.setText("Membuat video...");
+      Bitmap photo = project.photo;
+      String words = project.text;
+      int preset = project.preset;
+      new Thread(() -> {
+        String msg;
+        try { msg = "Tersimpan di " + Studio.export(getApplicationContext(), photo, words, preset); }
+        catch (Exception e) { msg = "Export gagal: " + e.getMessage(); }
+        String done = msg;
+        runOnUiThread(() -> { info.setText(done); save.setEnabled(true); });
+      }).start();
+    });
+    return screen(body);
+  }
+
+  @Override protected void onActivityResult(int req, int res, Intent data) {
+    if (req != 1 || res != RESULT_OK || data == null) return;
+    Uri uri = data.getData();
+    try {
+      if (android.os.Build.VERSION.SDK_INT >= 28) {
+        project.photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (d, i, src) -> {
+          d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+          int big = Math.max(i.getSize().getWidth(), i.getSize().getHeight());
+          d.setTargetSampleSize(Math.max(1, big / 1600));
+        });
+      } else {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inSampleSize = 2;
+        try (InputStream in = getContentResolver().openInputStream(uri)) { project.photo = BitmapFactory.decodeStream(in, null, o); }
+      }
+    } catch (Exception e) { Toast.makeText(this, "Foto tidak bisa dibuka.", Toast.LENGTH_LONG).show(); }
   }
 
   void ui(int id, Runnable r) { runOnUiThread(() -> { if (id == run) r.run(); }); }
