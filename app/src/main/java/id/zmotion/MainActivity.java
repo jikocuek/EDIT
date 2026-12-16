@@ -6,102 +6,193 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.View;
+import android.text.*;
+import android.view.*;
 import android.widget.*;
 import java.io.InputStream;
 import java.net.*;
-import java.util.Scanner;
+import java.util.*;
 import java.util.regex.*;
-import org.json.JSONObject;
+import org.json.*;
 
 public class MainActivity extends Activity {
-  static final int BG = 0xFF14102B, PANEL = 0xFF241D47, LIME = 0xFFD7F75B, TEXT = 0xFFF4F1FF;
+  static final int BG = 0xFF14102B, PANEL = 0xFF221B45, LIME = 0xFFD7F75B, TEXT = 0xFFF4F1FF, DIM = 0xFFA79FD0;
+  static final Pattern LINK = Pattern.compile("(?:https?://)?(?:www\\.)?(?:alight\\.link|alightcreative\\.com/am/share|(?:[a-z]+\\.)?capcut\\.com)/[A-Za-z0-9_\\-./?=&%]+");
   static final Pattern URL_RE = Pattern.compile("https?://\\S+");
-  EditText input; TextView status; ImageView thumb; LinearLayout root; Button open;
+  LinearLayout root, results;
+  EditText input;
+  TextView status, caption;
+  ImageView thumb;
+  ProgressBar bar;
+  final Set<String> seen = new HashSet<>();
+  volatile int run;
 
   @Override public void onCreate(Bundle b) {
     super.onCreate(b);
-    root = new LinearLayout(this);
-    root.setOrientation(LinearLayout.VERTICAL);
-    root.setPadding(dp(20), dp(48), dp(20), dp(24));
+    getWindow().setStatusBarColor(BG);
+    getWindow().setNavigationBarColor(BG);
+    root = column();
+    root.setPadding(dp(20), dp(24), dp(20), dp(32));
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(BG);
     scroll.addView(root);
-    text("ZMOTION", 40).setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC));
-    text("Tempel link TikTok, Alight Motion, atau CapCut", 15);
+
+    text(root, "ZMOTION", 36, TEXT).setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC));
+    text(root, "Cari link template dari video TikTok", 14, DIM);
+
+    LinearLayout card = card(root);
     input = new EditText(this);
-    input.setHint("https://...");
-    input.setTextColor(TEXT); input.setHintTextColor(0xFF9C94C4);
-    add(input);
-    button("Cek link").setOnClickListener(v -> check(input.getText().toString()));
-    status = text("", 15);
+    input.setHint("Tempel link di sini");
+    input.setSingleLine();
+    input.setTextColor(TEXT);
+    input.setHintTextColor(DIM);
+    card.addView(input);
+    LinearLayout row = new LinearLayout(this);
+    add(card, row);
+    Button paste = button("Tempel", false), go = button("Cari template", true);
+    row.addView(paste, new LinearLayout.LayoutParams(0, dp(50), 1));
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(50), 2);
+    p.leftMargin = dp(10);
+    row.addView(go, p);
+    paste.setOnClickListener(v -> {
+      ClipData c = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+      if (c != null && c.getItemCount() > 0) {
+        input.setText(c.getItemAt(0).coerceToText(this));
+        check(input.getText().toString());
+      } else status.setText("Clipboard kosong. Salin link dulu.");
+    });
+    go.setOnClickListener(v -> check(input.getText().toString()));
+
+    bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    bar.setIndeterminate(true);
+    bar.setVisibility(View.GONE);
+    add(root, bar);
+    status = text(root, "", 14, DIM);
     thumb = new ImageView(this);
     thumb.setAdjustViewBounds(true);
-    add(thumb);
-    open = button("Buka template");
-    open.setVisibility(View.GONE);
+    thumb.setMaxHeight(dp(240));
+    add(root, thumb);
+    caption = text(root, "", 14, TEXT);
+    results = column();
+    root.addView(results);
     setContentView(scroll);
     receive(getIntent());
   }
 
   @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); receive(i); }
 
+  @Override protected void onDestroy() { run++; super.onDestroy(); }
+
   void receive(Intent i) {
     String s = i.getStringExtra(Intent.EXTRA_TEXT);
     if (s != null) { input.setText(s); check(s); }
   }
 
+  void ui(int id, Runnable r) { runOnUiThread(() -> { if (id == run) r.run(); }); }
+
   void check(String raw) {
+    int id = ++run;
+    seen.clear();
+    results.removeAllViews();
     thumb.setImageDrawable(null);
-    open.setVisibility(View.GONE);
+    caption.setText("");
+    bar.setVisibility(View.GONE);
+    Matcher direct = LINK.matcher(raw);
+    if (direct.find()) { status.setText(""); found(direct.group(), "Link yang kamu tempel"); return; }
     Matcher m = URL_RE.matcher(raw);
-    if (!m.find()) { status.setText("Belum ada link. Tempel link yang diawali https://"); return; }
-    String url = m.group();
-    if (isTemplate(url)) { found(url); return; }
-    String host = Uri.parse(url).getHost();
+    String host = m.find() ? Uri.parse(m.group()).getHost() : null;
     if (host == null || !(host.equals("tiktok.com") || host.endsWith(".tiktok.com"))) {
-      status.setText("Link ini belum didukung."); return;
+      status.setText("Tempel link TikTok, Alight Motion, atau CapCut."); return;
     }
-    status.setText("Mengambil data dari TikTok...");
-    new Thread(() -> {
-      try {
-        HttpURLConnection c = (HttpURLConnection) new URL("https://www.tiktok.com/oembed?url=" + Uri.encode(url)).openConnection();
-        c.setConnectTimeout(10000); c.setReadTimeout(10000);
-        JSONObject j;
-        try (InputStream in = c.getInputStream(); Scanner sc = new Scanner(in, "UTF-8")) {
-          j = new JSONObject(sc.useDelimiter("\\A").next());
-        }
-        String title = j.optString("title");
-        Bitmap img = null;
-        try (InputStream in = new URL(j.getString("thumbnail_url")).openStream()) {
-          img = BitmapFactory.decodeStream(in);
-        } catch (Exception ignored) { }
-        Bitmap bmp = img;
-        runOnUiThread(() -> {
-          thumb.setImageBitmap(bmp);
-          status.setText(j.optString("author_name") + "\n" + title);
-          Matcher t = URL_RE.matcher(title);
-          while (t.find()) if (isTemplate(t.group())) { found(t.group()); return; }
-          status.append("\n\nTidak ada link template di caption. Cek komentar atau bio, lalu tempel linknya di sini.");
+    String link = m.group();
+    bar.setVisibility(View.VISIBLE);
+    status.setText("Membuka video...");
+    new Thread(() -> search(id, link)).start();
+  }
+
+  void search(int id, String link) {
+    String url = link;
+    try {
+      HttpURLConnection c = open(link);
+      c.getResponseCode();
+      url = c.getURL().toString().split("\\?")[0];
+      c.disconnect();
+    } catch (Exception ignored) { }
+    String full = url;
+    try {
+      JSONObject j = new JSONObject(get("https://www.tiktok.com/oembed?url=" + Uri.encode(full)));
+      String title = j.optString("title"), author = j.optString("author_name");
+      ui(id, () -> { caption.setText((author + "\n" + title).trim()); scan(title, "Dari caption"); });
+      Bitmap bmp;
+      try (InputStream in = open(j.getString("thumbnail_url")).getInputStream()) { bmp = BitmapFactory.decodeStream(in); }
+      ui(id, () -> thumb.setImageBitmap(bmp));
+    } catch (Exception ignored) { }
+    String cursor = "0";
+    int total = 0;
+    String error = null;
+    try {
+      for (int page = 0; page < 6 && id == run; page++) {
+        JSONObject j = new JSONObject(get("https://www.tikwm.com/api/comment/list?count=50&cursor=" + cursor + "&url=" + Uri.encode(full)));
+        if (j.optInt("code", -1) != 0) { error = j.optString("msg", "ditolak"); break; }
+        JSONObject data = j.getJSONObject("data");
+        JSONArray list = data.optJSONArray("comments");
+        if (list == null || list.length() == 0) break;
+        total += list.length();
+        int n = total;
+        ui(id, () -> {
+          for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o == null) continue;
+            JSONObject u = o.optJSONObject("user");
+            scan(o.optString("text"), "Komentar " + (u == null ? "" : u.optString("nickname")));
+          }
+          status.setText("Memeriksa komentar... " + n);
         });
-      } catch (Exception e) {
-        runOnUiThread(() -> status.setText("Gagal mengambil data. Pastikan videonya publik dan internet aktif."));
+        if (!data.optBoolean("hasMore")) break;
+        cursor = data.optString("cursor", "0");
+        Thread.sleep(1200);
       }
-    }).start();
+    } catch (Exception e) { error = "koneksi gagal"; }
+    int n = total;
+    String err = error;
+    ui(id, () -> {
+      bar.setVisibility(View.GONE);
+      String s = n + " komentar diperiksa, " + seen.size() + " link ditemukan.";
+      if (err != null) s += "\nAmbil komentar berhenti: " + err + ". Coba lagi sebentar.";
+      else if (seen.isEmpty()) s += "\nLink bisa ada di balasan komentar atau bio. Salin lalu tekan Tempel.";
+      status.setText(s);
+    });
   }
 
-  boolean isTemplate(String u) {
-    Uri p = Uri.parse(u);
-    String h = p.getHost(), s = String.valueOf(p.getPath());
-    if (h == null) return false;
-    return h.equals("alight.link") || (h.endsWith("alightcreative.com") && s.startsWith("/am/share"))
-      || h.equals("capcut.com") || h.endsWith(".capcut.com");
+  HttpURLConnection open(String u) throws Exception {
+    HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+    c.setConnectTimeout(12000);
+    c.setReadTimeout(12000);
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)");
+    return c;
   }
 
-  void found(String url) {
-    status.append(status.length() > 0 ? "\n\nTemplate ditemukan." : "Template ditemukan.");
-    open.setVisibility(View.VISIBLE);
-    open.setOnClickListener(v -> {
+  String get(String u) throws Exception {
+    try (InputStream in = open(u).getInputStream(); Scanner s = new Scanner(in, "UTF-8")) {
+      return s.useDelimiter("\\A").next();
+    }
+  }
+
+  void scan(String s, String from) {
+    Matcher m = LINK.matcher(s);
+    while (m.find()) found(m.group(), from);
+  }
+
+  void found(String raw, String from) {
+    String url = raw.startsWith("http") ? raw : "https://" + raw;
+    if (!seen.add(url)) return;
+    LinearLayout card = card(results);
+    text(card, url.contains("capcut") ? "CapCut" : "Alight Motion", 18, LIME);
+    text(card, from, 12, DIM);
+    text(card, url, 13, TEXT);
+    Button b = button("Buka template", true);
+    add(card, b);
+    b.setOnClickListener(v -> {
       try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
       catch (ActivityNotFoundException e) { status.setText("Tidak ada aplikasi untuk membuka link ini."); }
     });
@@ -109,26 +200,48 @@ public class MainActivity extends Activity {
 
   int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
-  void add(View v) {
-    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-    p.topMargin = dp(14);
-    root.addView(v, p);
+  LinearLayout column() {
+    LinearLayout l = new LinearLayout(this);
+    l.setOrientation(LinearLayout.VERTICAL);
+    return l;
   }
 
-  TextView text(String s, int size) {
+  void add(LinearLayout parent, View v) {
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+    p.topMargin = dp(12);
+    parent.addView(v, p);
+  }
+
+  GradientDrawable shape(int color, int radius) {
+    GradientDrawable g = new GradientDrawable();
+    g.setColor(color);
+    g.setCornerRadius(dp(radius));
+    return g;
+  }
+
+  LinearLayout card(LinearLayout parent) {
+    LinearLayout c = column();
+    c.setPadding(dp(16), dp(14), dp(16), dp(16));
+    c.setBackground(shape(PANEL, 20));
+    add(parent, c);
+    return c;
+  }
+
+  TextView text(LinearLayout parent, String s, int size, int color) {
     TextView t = new TextView(this);
-    t.setText(s); t.setTextSize(size); t.setTextColor(TEXT);
-    add(t);
+    t.setText(s);
+    t.setTextSize(size);
+    t.setTextColor(color);
+    add(parent, t);
     return t;
   }
 
-  Button button(String s) {
-    Button x = new Button(this);
-    x.setText(s); x.setAllCaps(false); x.setTextColor(BG);
-    GradientDrawable g = new GradientDrawable();
-    g.setColor(LIME); g.setCornerRadius(dp(14));
-    x.setBackground(g);
-    add(x);
-    return x;
+  Button button(String s, boolean primary) {
+    Button b = new Button(this);
+    b.setText(s);
+    b.setAllCaps(false);
+    b.setTextColor(primary ? BG : TEXT);
+    b.setBackground(shape(primary ? LIME : 0xFF3A2F6B, 14));
+    return b;
   }
 }
