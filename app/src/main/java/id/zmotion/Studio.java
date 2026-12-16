@@ -74,7 +74,7 @@ class Studio {
       boolean own = preset < 0;
       c.save();
       c.clipRect(0, 0, getWidth(), getHeight());
-      draw(c, getWidth(), getHeight(), t, own ? project.photo : null, own ? project.text : NAMES[preset], own ? project.preset : preset);
+      Studio.draw(c, getWidth(), getHeight(), t, own ? project.photo : null, own ? project.text : NAMES[preset], own ? project.preset : preset);
       c.restore();
       postInvalidateDelayed(33);
     }
