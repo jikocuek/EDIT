@@ -15,7 +15,7 @@ import java.util.regex.*;
 import org.json.*;
 
 public class MainActivity extends Activity {
-  static final int BG = 0xFF14102B, PANEL = 0xFF221B45, LIME = 0xFFD7F75B, TEXT = 0xFFF4F1FF, DIM = 0xFFA79FD0;
+  static final int BG = 0xFFEEF0F6, PANEL = 0xFFFFFFFF, LIME = 0xFF3A36F0, TEXT = 0xFF17162B, DIM = 0xFF66657A;
   static final Pattern LINK = Pattern.compile("(?:https?://)?(?:www\\.)?(?:alight\\.link|alightcreative\\.com/am/share|(?:[a-z]+\\.)?capcut\\.com)/[A-Za-z0-9_\\-./?=&%]+");
   static final Pattern URL_RE = Pattern.compile("https?://\\S+");
   LinearLayout root, results;
@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     super.onCreate(b);
     getWindow().setStatusBarColor(BG);
     getWindow().setNavigationBarColor(BG);
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
     root = column();
     root.setPadding(dp(20), dp(24), dp(20), dp(32));
     ScrollView scroll = new ScrollView(this);
@@ -89,7 +90,7 @@ public class MainActivity extends Activity {
     LinearLayout nav = new LinearLayout(this);
     nav.setPadding(dp(6), dp(6), dp(6), dp(6));
     nav.setBackground(shape(PANEL, 28));
-    String[] labels = {"\u2302 Home", "\u2315 Cari", "\u2702 Edit"};
+    String[] labels = {"Beranda", "Cari link", "Editor"};
     for (int i = 0; i < 3; i++) {
       int n = i;
       tabs[i] = button(labels[i], false);
@@ -116,7 +117,7 @@ public class MainActivity extends Activity {
   void show(int n) {
     for (int i = 0; i < 3; i++) {
       page[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
-      tabs[i].setTextColor(i == n ? BG : DIM);
+      tabs[i].setTextColor(i == n ? PANEL : DIM);
       tabs[i].setBackground(shape(i == n ? LIME : PANEL, 22));
     }
   }
@@ -128,74 +129,135 @@ public class MainActivity extends Activity {
     return v;
   }
 
+  String query = "", tag = "Semua";
+
   View home() {
     LinearLayout body = column();
-    text(body, "ZMOTION", 34, TEXT).setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC));
-    text(body, "Rekomendasi preset. Ketuk untuk mengedit.", 14, DIM);
+    text(body, "ZMOTION", 30, TEXT).setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+    EditText find = field("Cari preset");
+    add(body, find);
+    LinearLayout filters = new LinearLayout(this);
+    add(body, filters);
+    LinearLayout grid = column();
+    body.addView(grid);
+    String[] tags = {"Semua", "Beat", "Halus", "Glow"};
+    Button[] chips = new Button[tags.length];
+    for (int i = 0; i < tags.length; i++) {
+      int n = i;
+      chips[i] = button(tags[i], i == 0);
+      chips[i].setOnClickListener(x -> {
+        tag = tags[n];
+        for (int k = 0; k < chips.length; k++) {
+          chips[k].setTextColor(k == n ? PANEL : TEXT);
+          chips[k].setBackground(shape(k == n ? LIME : PANEL, 14));
+        }
+        fill(grid);
+      });
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+      p.rightMargin = dp(6);
+      filters.addView(chips[i], p);
+    }
+    watch(find, v -> { query = v.toLowerCase(); fill(grid); });
+    fill(grid);
+    return screen(body);
+  }
+
+  void fill(LinearLayout grid) {
+    grid.removeAllViews();
     LinearLayout row = null;
+    int count = 0;
     for (int i = 0; i < Studio.NAMES.length; i++) {
-      if (i % 2 == 0) { row = new LinearLayout(this); add(body, row); }
+      if (!Studio.NAMES[i].toLowerCase().contains(query) || !(tag.equals("Semua") || tag.equals(Studio.TAGS[i]))) continue;
+      if (count++ % 2 == 0) { row = new LinearLayout(this); add(grid, row); }
       int n = i;
       Studio.Preview v = new Studio.Preview(this, project, n);
-      v.setClipToOutline(true);
-      v.setBackground(shape(PANEL, 18));
       v.setContentDescription(Studio.NAMES[n]);
-      v.setOnClickListener(x -> { project.preset = n; show(2); });
-      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(260), 1);
+      v.setOnClickListener(x -> full(n));
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(280), 1);
       p.setMargins(dp(4), 0, dp(4), 0);
       row.addView(v, p);
     }
-    return screen(body);
+    if (count % 2 == 1) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+    if (count == 0) text(grid, "Preset tidak ditemukan. Coba kata lain.", 14, DIM);
+  }
+
+  void full(int n) {
+    android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+    FrameLayout f = new FrameLayout(this);
+    f.addView(new Studio.Preview(this, project, n), new FrameLayout.LayoutParams(-1, -1));
+    Button use = button("Pakai preset ini", true);
+    FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, dp(54), Gravity.BOTTOM);
+    p.setMargins(dp(20), 0, dp(20), dp(24));
+    f.addView(use, p);
+    use.setOnClickListener(x -> { project.preset = n; d.dismiss(); show(2); });
+    d.setContentView(f);
+    d.show();
   }
 
   View editor() {
     LinearLayout body = column();
     Studio.Preview v = new Studio.Preview(this, project, -1);
-    body.addView(v, new LinearLayout.LayoutParams(dp(225), dp(400)));
-    ((LinearLayout.LayoutParams) v.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
-    Button pick = button("Pilih foto", false);
-    add(body, pick);
-    pick.setOnClickListener(x -> {
-      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-      i.addCategory(Intent.CATEGORY_OPENABLE);
-      i.setType("image/*");
-      startActivityForResult(i, 1);
+    LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(dp(216), dp(384));
+    vp.gravity = Gravity.CENTER_HORIZONTAL;
+    body.addView(v, vp);
+    float[] last = new float[2];
+    v.setOnTouchListener((x, e) -> {
+      if (e.getAction() == MotionEvent.ACTION_MOVE) {
+        float[] m = project.move[project.slot];
+        m[1] += (e.getX() - last[0]) / x.getWidth();
+        m[2] += (e.getY() - last[1]) / x.getHeight();
+        x.getParent().requestDisallowInterceptTouchEvent(true);
+      }
+      last[0] = e.getX();
+      last[1] = e.getY();
+      return true;
     });
-    EditText t = new EditText(this);
-    t.setText(project.text);
-    t.setSingleLine();
-    t.setTextColor(TEXT);
-    add(body, t);
-    t.addTextChangedListener(new android.text.TextWatcher() {
-      public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-      public void onTextChanged(CharSequence s, int a, int b, int c) { project.text = s.toString(); }
-      public void afterTextChanged(android.text.Editable e) { }
-    });
-    LinearLayout chips = new LinearLayout(this);
-    for (int i = 0; i < Studio.NAMES.length; i++) {
+    text(body, "Geser foto di preview. Zoom di bawah.", 12, DIM);
+    SeekBar zoom = new SeekBar(this);
+    zoom.setMax(200);
+    add(body, zoom);
+    LinearLayout slots = new LinearLayout(this);
+    add(body, slots);
+    for (int i = 0; i < 3; i++) {
       int n = i;
-      Button b = button(Studio.NAMES[i], false);
-      b.setOnClickListener(x -> project.preset = n);
-      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(44));
-      p.rightMargin = dp(8);
-      chips.addView(b, p);
+      Button b = button("Foto " + (i + 1), false);
+      b.setOnClickListener(x -> {
+        project.slot = n;
+        zoom.setProgress(Math.round((project.move[n][0] - 1) * 100));
+        pick("image/*", n + 1);
+      });
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(46), 1);
+      p.rightMargin = dp(6);
+      slots.addView(b, p);
     }
-    HorizontalScrollView hs = new HorizontalScrollView(this);
-    hs.addView(chips);
-    add(body, hs);
+    zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+      public void onProgressChanged(SeekBar s, int value, boolean user) { if (user) project.move[project.slot][0] = 1 + value / 100f; }
+      public void onStartTrackingTouch(SeekBar s) { }
+      public void onStopTrackingTouch(SeekBar s) { }
+    });
+    EditText t = field("Teks di video");
+    t.setText(project.text);
+    add(body, t);
+    watch(t, s -> project.text = s);
+    Button music = button("Pilih musik (M4A/AAC)", false);
+    add(body, music);
+    music.setOnClickListener(x -> pick("audio/*", 4));
+    Switch hd = new Switch(this);
+    hd.setText("Export 1080p");
+    hd.setTextColor(TEXT);
+    add(body, hd);
     Button save = button("Export MP4", true);
     add(body, save);
     TextView info = text(body, "", 14, DIM);
     save.setOnClickListener(x -> {
-      if (project.photo == null) { info.setText("Pilih foto dulu."); return; }
+      Studio.Project copy = project.copy();
+      if (copy.photos[copy.at(0)] == null) { info.setText("Pilih minimal satu foto dulu."); return; }
+      int width = hd.isChecked() ? 1080 : 720;
       save.setEnabled(false);
       info.setText("Membuat video...");
-      Bitmap photo = project.photo;
-      String words = project.text;
-      int preset = project.preset;
       new Thread(() -> {
         String msg;
-        try { msg = "Tersimpan di " + Studio.export(getApplicationContext(), photo, words, preset); }
+        try { msg = "Tersimpan di " + Studio.export(getApplicationContext(), copy, width); }
         catch (Exception e) { msg = "Export gagal: " + e.getMessage(); }
         String done = msg;
         runOnUiThread(() -> { info.setText(done); save.setEnabled(true); });
@@ -204,12 +266,40 @@ public class MainActivity extends Activity {
     return screen(body);
   }
 
+  EditText field(String hint) {
+    EditText e = new EditText(this);
+    e.setHint(hint);
+    e.setSingleLine();
+    e.setTextColor(TEXT);
+    e.setHintTextColor(DIM);
+    e.setPadding(dp(14), dp(12), dp(14), dp(12));
+    e.setBackground(shape(PANEL, 14));
+    return e;
+  }
+
+  void watch(EditText e, java.util.function.Consumer<String> then) {
+    e.addTextChangedListener(new android.text.TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+      public void onTextChanged(CharSequence s, int a, int b, int c) { then.accept(s.toString()); }
+      public void afterTextChanged(android.text.Editable x) { }
+    });
+  }
+
+  void pick(String type, int req) {
+    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+    i.addCategory(Intent.CATEGORY_OPENABLE);
+    i.setType(type);
+    startActivityForResult(i, req);
+  }
+
   @Override protected void onActivityResult(int req, int res, Intent data) {
-    if (req != 1 || res != RESULT_OK || data == null) return;
+    if (res != RESULT_OK || data == null) return;
     Uri uri = data.getData();
+    if (req == 4) { project.music = uri; Toast.makeText(this, "Musik dipilih.", Toast.LENGTH_SHORT).show(); return; }
+    int slot = req - 1;
     try {
       if (android.os.Build.VERSION.SDK_INT >= 28) {
-        project.photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (d, i, src) -> {
+        project.photos[slot] = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (d, i, src) -> {
           d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
           int big = Math.max(i.getSize().getWidth(), i.getSize().getHeight());
           d.setTargetSampleSize(Math.max(1, big / 1600));
@@ -217,8 +307,9 @@ public class MainActivity extends Activity {
       } else {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inSampleSize = 2;
-        try (InputStream in = getContentResolver().openInputStream(uri)) { project.photo = BitmapFactory.decodeStream(in, null, o); }
+        try (InputStream in = getContentResolver().openInputStream(uri)) { project.photos[slot] = BitmapFactory.decodeStream(in, null, o); }
       }
+      project.move[slot] = new float[] {1, 0, 0};
     } catch (Exception e) { Toast.makeText(this, "Foto tidak bisa dibuka.", Toast.LENGTH_LONG).show(); }
   }
 
@@ -374,8 +465,9 @@ public class MainActivity extends Activity {
     Button b = new Button(this);
     b.setText(s);
     b.setAllCaps(false);
-    b.setTextColor(primary ? BG : TEXT);
-    b.setBackground(shape(primary ? LIME : 0xFF3A2F6B, 14));
+    b.setTextColor(primary ? PANEL : TEXT);
+    b.setStateListAnimator(null);
+    b.setBackground(shape(primary ? LIME : 0xFFDFE1EE, 14));
     return b;
   }
 }

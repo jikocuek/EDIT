@@ -19,10 +19,31 @@ class Studio {
   static final String[] NAMES = {"Zoom Beat", "Geser Halus", "Putar Pelan", "Kilat", "Goyang", "Neon Frame"};
   static final int SECONDS = 6, FPS = 30;
 
-  static class Project { volatile Bitmap photo; volatile String text = "ZMOTION"; int preset; }
+  static final String[] TAGS = {"Beat", "Halus", "Halus", "Beat", "Beat", "Glow"};
+  static class Project {
+    final Bitmap[] photos = new Bitmap[3];
+    final float[][] move = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}};
+    volatile String text = "ZMOTION";
+    int preset, slot;
+    Uri music;
+    Project copy() {
+      Project p = new Project();
+      for (int i = 0; i < 3; i++) { p.photos[i] = photos[i]; p.move[i] = move[i].clone(); }
+      p.text = text; p.preset = preset; p.music = music;
+      return p;
+    }
+    /** Foto yang tampil pada detik t: slot terisi bergantian tiap 2 detik. */
+    int at(float t) {
+      int n = 0;
+      int[] filled = new int[3];
+      for (int i = 0; i < 3; i++) if (photos[i] != null) filled[n++] = i;
+      return n == 0 ? 0 : filled[(int) (t / 2) % n];
+    }
+  }
 
   /** Menggambar satu frame pada detik t; dipakai preview dan export. */
-  static void draw(Canvas c, int w, int h, float t, Bitmap photo, String text, int preset) {
+  static void draw(Canvas c, int w, int h, float t, Project pr, int slot, String text, int preset) {
+    Bitmap photo = pr == null ? null : pr.photos[slot];
     Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     float beat = t % 1f, hit = (1 - beat) * (1 - beat), wave = (float) Math.sin(t * Math.PI);
     float zoom = 1.08f, dx = 0, dy = 0, rot = 0;
@@ -33,6 +54,7 @@ class Studio {
     if (preset == 5) zoom += .05f * wave;
     c.drawColor(0xFF14102B);
     c.save();
+    if (photo != null) { zoom *= pr.move[slot][0]; dx += pr.move[slot][1] * w; dy += pr.move[slot][2] * h; }
     c.translate(w / 2f + dx, h / 2f + dy);
     c.rotate(rot);
     if (photo != null) {
@@ -74,14 +96,16 @@ class Studio {
       boolean own = preset < 0;
       c.save();
       c.clipRect(0, 0, getWidth(), getHeight());
-      Studio.draw(c, getWidth(), getHeight(), t, own ? project.photo : null, own ? project.text : NAMES[preset], own ? project.preset : preset);
+      Studio.draw(c, getWidth(), getHeight(), t, project, own ? project.slot : project.at(t),
+          own ? project.text : NAMES[preset], own ? project.preset : preset);
       c.restore();
       postInvalidateDelayed(33);
     }
   }
 
-  static String export(Context ctx, Bitmap photo, String text, int preset) throws Exception {
-    int w = 720, h = 1280;
+  static String export(Context ctx, Project pr, int w) throws Exception {
+    int h = w * 16 / 9;
+    MediaExtractor audio = null;
     String name = "ZMOTION_" + System.currentTimeMillis() + ".mp4";
     Uri uri = null;
     ParcelFileDescriptor fd = null;
@@ -103,9 +127,20 @@ class Studio {
         file = new File(ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES), name);
         mux = new MediaMuxer(file.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
       }
+      MediaFormat sound = null;
+      int audioTrack = -1;
+      if (pr.music != null) {
+        audio = new MediaExtractor();
+        audio.setDataSource(ctx, pr.music, null);
+        for (int i = 0; i < audio.getTrackCount() && sound == null; i++) {
+          MediaFormat a = audio.getTrackFormat(i);
+          if (MediaFormat.MIMETYPE_AUDIO_AAC.equals(a.getString(MediaFormat.KEY_MIME))) { sound = a; audio.selectTrack(i); }
+        }
+        if (sound == null) throw new Exception("musik harus M4A/AAC");
+      }
       MediaFormat f = MediaFormat.createVideoFormat("video/avc", w, h);
       f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-      f.setInteger(MediaFormat.KEY_BIT_RATE, 6000000);
+      f.setInteger(MediaFormat.KEY_BIT_RATE, w * h * 6);
       f.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
       f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
       codec = MediaCodec.createEncoderByType("video/avc");
@@ -120,13 +155,18 @@ class Studio {
         if (SystemClock.uptimeMillis() > deadline) throw new Exception("encoder macet");
         if (sent < total) {
           Canvas c = surface.lockHardwareCanvas();
-          draw(c, w, h, sent / (float) FPS, photo, text, preset);
+          float t = sent / (float) FPS;
+          draw(c, w, h, t, pr, pr.at(t), pr.text, pr.preset);
           surface.unlockCanvasAndPost(c);
           if (++sent == total) codec.signalEndOfInputStream();
         }
         int i;
         while ((i = codec.dequeueOutputBuffer(info, 10000)) != MediaCodec.INFO_TRY_AGAIN_LATER) {
-          if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = mux.addTrack(codec.getOutputFormat()); mux.start(); }
+          if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            track = mux.addTrack(codec.getOutputFormat());
+            if (sound != null) audioTrack = mux.addTrack(sound);
+            mux.start();
+          }
           if (i < 0) continue;
           ByteBuffer buf = codec.getOutputBuffer(i);
           if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
@@ -137,10 +177,22 @@ class Studio {
           if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) { done = true; break; }
         }
       }
+      if (sound != null) {
+        ByteBuffer a = ByteBuffer.allocate(1 << 20);
+        MediaCodec.BufferInfo ai = new MediaCodec.BufferInfo();
+        long first = audio.getSampleTime();
+        int n;
+        while ((n = audio.readSampleData(a, 0)) >= 0 && audio.getSampleTime() - first < SECONDS * 1000000L) {
+          ai.set(0, n, audio.getSampleTime() - first, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+          mux.writeSampleData(audioTrack, a, ai);
+          audio.advance();
+        }
+      }
       mux.stop();
       ok = true;
       return file == null ? "Galeri, folder Movies/ZMOTION" : file.getPath();
     } finally {
+      if (audio != null) audio.release();
       if (codec != null) codec.release();
       if (surface != null) surface.release();
       if (mux != null) mux.release();
