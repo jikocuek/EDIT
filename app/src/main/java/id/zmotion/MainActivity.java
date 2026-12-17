@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     thumb.setMaxHeight(dp(240));
     add(root, thumb);
     caption = text(root, "", 14, TEXT);
+    playing = column();
+    root.addView(playing);
     results = column();
     root.addView(results);
     pages = new FrameLayout(this);
@@ -115,6 +117,19 @@ public class MainActivity extends Activity {
   }
 
   void show(int n) {
+    if (recent != null) {
+      recent.removeAllViews();
+      String saved = n == 0 ? getPreferences(MODE_PRIVATE).getString("ids", "") : "";
+      if (!saved.isEmpty()) {
+        text(recent, "Video TikTok yang kamu cari", 16, TEXT);
+        LinearLayout row = new LinearLayout(this);
+        for (String id : saved.split(",")) row.addView(player(id), new LinearLayout.LayoutParams(dp(216), dp(384)));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(row);
+        add(recent, hs);
+      }
+    }
+    if (n != 1 && playing != null) playing.removeAllViews();
     for (int i = 0; i < 3; i++) {
       page[i].setVisibility(i == n ? View.VISIBLE : View.GONE);
       tabs[i].setTextColor(i == n ? PANEL : DIM);
@@ -130,6 +145,7 @@ public class MainActivity extends Activity {
   }
 
   String query = "", tag = "Semua";
+  LinearLayout recent, playing;
 
   View home() {
     LinearLayout body = column();
@@ -159,6 +175,8 @@ public class MainActivity extends Activity {
     }
     watch(find, v -> { query = v.toLowerCase(); fill(grid); });
     fill(grid);
+    recent = column();
+    body.addView(recent, 1);
     return screen(body);
   }
 
@@ -313,12 +331,41 @@ public class MainActivity extends Activity {
     } catch (Exception e) { Toast.makeText(this, "Foto tidak bisa dibuka.", Toast.LENGTH_LONG).show(); }
   }
 
+  android.webkit.WebView player(String videoId) {
+    android.webkit.WebView w = new android.webkit.WebView(this);
+    w.getSettings().setJavaScriptEnabled(true);
+    w.getSettings().setDomStorageEnabled(true);
+    w.setWebViewClient(new android.webkit.WebViewClient() {
+      @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+        return !"https".equals(r.getUrl().getScheme());
+      }
+    });
+    w.loadUrl("https://www.tiktok.com/player/v1/" + videoId);
+    return w;
+  }
+
+  void video(String url) {
+    Matcher m = Pattern.compile("/video/(\\d+)").matcher(url);
+    if (!m.find()) return;
+    String id = m.group(1);
+    playing.removeAllViews();
+    playing.addView(player(id), new LinearLayout.LayoutParams(-1, dp(480)));
+    thumb.setVisibility(View.GONE);
+    StringBuilder keep = new StringBuilder(id);
+    int count = 1;
+    for (String old : getPreferences(MODE_PRIVATE).getString("ids", "").split(","))
+      if (!old.isEmpty() && !old.equals(id) && count++ < 4) keep.append(',').append(old);
+    getPreferences(MODE_PRIVATE).edit().putString("ids", keep.toString()).apply();
+  }
+
   void ui(int id, Runnable r) { runOnUiThread(() -> { if (id == run) r.run(); }); }
 
   void check(String raw) {
     int id = ++run;
     seen.clear();
     results.removeAllViews();
+    playing.removeAllViews();
+    thumb.setVisibility(View.VISIBLE);
     thumb.setImageDrawable(null);
     caption.setText("");
     bar.setVisibility(View.GONE);
@@ -344,6 +391,7 @@ public class MainActivity extends Activity {
       c.disconnect();
     } catch (Exception ignored) { }
     String full = url;
+    ui(id, () -> video(full));
     try {
       JSONObject j = new JSONObject(get("https://www.tiktok.com/oembed?url=" + Uri.encode(full)));
       String title = j.optString("title"), author = j.optString("author_name");
